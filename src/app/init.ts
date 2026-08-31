@@ -1,4 +1,4 @@
-import { forward } from "effector"
+import { sample } from "effector"
 import {
     User,
     MatrixEvent,
@@ -55,9 +55,10 @@ import {
     getProfileInfoFx,
 } from "./public"
 
-forward({
-    from: loginByPasswordFx.done.map(() => ({ initialSyncLimit: 20 })),
-    to: startClientFx,
+sample({
+    clock: loginByPasswordFx.done,
+    fn: () => ({ initialSyncLimit: 20 }),
+    target: startClientFx,
 })
 
 function getMappedRooms() {
@@ -85,7 +86,8 @@ onClientEvent([
         }],
     ["Room", (room: Room) => {
         const cl = client()
-        const user = room.getMember(cl.getUserId())
+        const loggedUserId = cl.getUserId()
+        const user = loggedUserId ? room.getMember(loggedUserId) : null
         if (user && user.membership !== "invite") return
 
         const isDirect = Boolean(room.currentState

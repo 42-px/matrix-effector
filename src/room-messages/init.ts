@@ -1,8 +1,6 @@
 import {
     attach,
     combine,
-    forward,
-    guard,
     sample
 } from "effector"
 import matrix, {
@@ -10,8 +8,11 @@ import matrix, {
     EventStatus,
     IContent,
     MatrixEvent,
+    MsgType,
+    RelationType,
     TimelineWindow
 } from "matrix-js-sdk"
+import type { RoomMessageEventContent } from "matrix-js-sdk/lib/types"
 import {
     debounce,
     throttle
@@ -126,58 +127,55 @@ $canPaginateForward
     .on(setMessages, (_, { canPaginateForward }) => canPaginateForward)
     .reset([loadRoom, $currentRoomId])
     
-forward({
-    from: paginateBackwardFx.done,
-    to: onPaginateBackwardDone,
+sample({
+    clock: paginateBackwardFx.done,
+    target: onPaginateBackwardDone,
 })
     
-forward({
-    from: paginateForwardFx.done,
-    to: onPaginateForwardDone,
+sample({
+    clock: paginateForwardFx.done,
+    target: onPaginateForwardDone,
 })
     
-guard({
-    source: paginateBackward,
+sample({
+    clock: paginateBackward,
     filter: $paginateFilter,
     target: paginateBackwardFx
 })
-guard({
-    source: paginateForward,
+sample({
+    clock: paginateForward,
     filter: $paginateFilter,
     target: paginateForwardFx
 })
 
-forward({
-    from: sample(
-        $messages,
-        loadNewMessagesFx.done,
-        (_, { params }) => params.messages
-    ),
-    to: newMessagesLoaded
+sample({
+    clock: loadNewMessagesFx.done,
+    source: $messages,
+    fn: (_, { params }) => params.messages,
+    target: newMessagesLoaded
 })
     
-forward({
-    from: roomMessageBatch.map((messages) => ({ messages })),
-    to: loadNewMessagesFx,
+sample({
+    clock: roomMessageBatch,
+    fn: (messages) => ({ messages }),
+    target: loadNewMessagesFx,
 })
 
-guard({
-    source: sample(
-        [$currentRoomId, $timelineWindow],
-        throttle({
-            source: updateMessages,
-            timeout: THROTTLE_MESSAGE_TIME
-        }),
-        ([roomId, timelineWindow]) => ({
-            timelineWindow: timelineWindow as TimelineWindow,
-            roomId: roomId as string
-        })
-    ),
+sample({
+    clock: throttle({
+        source: updateMessages,
+        timeout: THROTTLE_MESSAGE_TIME
+    }),
+    source: [$currentRoomId, $timelineWindow],
     filter: $timelineWindow.map(timelineWindow => Boolean(timelineWindow)),
+    fn: ([roomId, timelineWindow]) => ({
+        timelineWindow: timelineWindow as TimelineWindow,
+        roomId: roomId as string
+    }),
     target: updateMessagesFx,
 })
 
-guard({
+sample({
     clock: $messages.updates,
     source: $currentRoomId,
     filter: (currentRoomId): currentRoomId is string => Boolean(currentRoomId),
@@ -200,7 +198,11 @@ sendMessageFx.use( async ({
     roomId,
     content,
     txnId
-}) => await client().sendMessage(roomId, content as IContent, txnId))
+}) => {
+    const eventContent: IContent = content
+    return await client()
+        .sendMessage(roomId, eventContent as RoomMessageEventContent, txnId)
+})
 
 editMessageFx.use( async ({
     roomId, eventId, body, txnId,
@@ -208,13 +210,13 @@ editMessageFx.use( async ({
     roomId,
     {
         "m.new_content": {
-            msgtype: "m.text", body,
+            msgtype: MsgType.Text, body,
         },
         "m.relates_to": {
-            rel_type: "m.replace",
+            rel_type: RelationType.Replace,
             event_id: eventId,
         },
-        "msgtype": "m.text",
+        "msgtype": MsgType.Text,
         "body": "",
     },
     txnId,
@@ -233,10 +235,8 @@ readAllMessagesFx.use(async ({ roomId, eventId }) => {
     if (!room) throw new RoomNotFound()
     const rrEvent = room.findEventById(eventId)
     if (!rrEvent) throw new EventNotFound()
-    // Kludge - typings fix
-
     await client()
-        .setRoomReadMarkers(roomId, eventId, rrEvent, { hidden: false })
+        .setRoomReadMarkers(roomId, eventId, rrEvent)
 })
 uploadContentFx.use(({
     file,

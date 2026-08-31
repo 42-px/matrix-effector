@@ -4,8 +4,6 @@ This implementation of DAL uses the effector state manager.
 
 ## Installation
 
-### 1.4.0 version is unstable, please avoid it
-
 ```sh
 npm install @42px/matrix-effector
 ```
@@ -36,7 +34,7 @@ import {
   checkEventPermissionsFx,
   getUrlPreviewFx
 } from '@42px/matrix-effector'
-import { forward, guard, sample } from 'effector'
+import { sample } from 'effector'
 import {
   initApp,
   onLoadMoreBack,
@@ -71,20 +69,21 @@ prependClientParams({
   unstableClientRelationAggregation: true,
 })
 
-forward({
-  from: initApp,
-  to: initStoreFx,
+sample({
+  clock: initApp,
+  target: initStoreFx,
 })
-forward({
-  from: initStoreFx.done.map(() => ({
+sample({
+  clock: initStoreFx.done,
+  fn: () => ({
     user: 'username',
     password: 'password',
-  })),
-  to: loginByPasswordFx,
+  }),
+  target: loginByPasswordFx,
 })
-forward({
-  from: loginByPasswordFx.done,
-  to: getLoggedUserFx,
+sample({
+  clock: loginByPasswordFx.done,
+  target: getLoggedUserFx,
 })
 // new messages event (live timeline)
 newMessagesLoaded.watch((messages) => console.log(messages))
@@ -103,60 +102,56 @@ loadRoomMessage({ initialEventId: 'messageId' })
 loadRoomMessageDone.watch(() => console.log('loaded timeline around message'))
 
 // To select current room trigger initRoom - it will also create a TimelineWindow instance for it
-forward({
-  from: roomSelected.map((roomId) => { roomId }),
-  to: initRoom,
+sample({
+  clock: roomSelected,
+  fn: (roomId) => ({ roomId }),
+  target: initRoom,
 })
-forward({
-  from: onRoomInitialized,
-  to: loadRoom,
-})
-guard({
-  source: sample(
-    [$searchInput, $currentRoomId],
-    onSearch,
-    (([term, roomId]) => ({ term, roomId, orderBy: 'recent' })),
-  ),
-  filter: combine($currentRoomId, $searchInput, (roomId, term) => Boolean(roomId) && Boolean(term)),
-  target: searchRoomMessagesFx,
-})
-guard({
-  source: onSearchResultSelect.map((eventId) => ({
-    initialEventId: eventId,
-    initialWindowSize: chatWindowSize,
-  })),
-  filter: $currentRoomId.map((roomId) => Boolean(roomId)),
+sample({
+  clock: onRoomInitialized,
   target: loadRoom,
 })
-guard({
-  source: onLoadMoreBack.map(() => ({ size: 10 })),
+sample({
+  source: [$searchInput, $currentRoomId],
+  clock: onSearch,
+  filter: ([term, roomId]) => Boolean(roomId) && Boolean(term),
+  fn: ([term, roomId]) => ({ term, roomId, orderBy: 'recent' }),
+  target: searchRoomMessagesFx,
+})
+sample({
+  clock: onSearchResultSelect,
   filter: $currentRoomId.map((roomId) => Boolean(roomId)),
+  fn: (eventId) => ({
+    initialEventId: eventId,
+    initialWindowSize: chatWindowSize,
+  }),
+  target: loadRoom,
+})
+sample({
+  clock: onLoadMoreBack,
+  filter: $currentRoomId.map((roomId) => Boolean(roomId)),
+  fn: () => ({ size: 10 }),
   target: paginateBackward,
 })
-guard({
-  source: onLoadMoreFront.map(() => ({ size: 10 })),
+sample({
+  clock: onLoadMoreFront,
   filter: $currentRoomId.map((roomId) => Boolean(roomId)),
+  fn: () => ({ size: 10 }),
   target: paginateForward,
 })
 const onSyncThrottled = createOnSyncThrottled(500)
-forward({
-  from: [onCachedState, onInitialSync, onSyncThrottled],
-  to: getRoomsWithActivitiesFx,
+sample({
+  clock: [onCachedState, onInitialSync, onSyncThrottled],
+  target: getRoomsWithActivitiesFx,
 })
-guard({
-  source: sample(
-    $currentRoomId,
-    $selectedMessage.updates,
-    (roomId, messageId) => ({
-      roomId: roomId as string,
-      eventId: messageId as string,
-    }),
-  ),
-  filter: combine(
-    $hasRoom,
-    $selectedMessage,
-    (hasRoom, messageId) => hasRoom && Boolean(messageId),
-  ),
+sample({
+  source: { roomId: $currentRoomId, hasRoom: $hasRoom },
+  clock: $selectedMessage.updates,
+  filter: ({ hasRoom }, messageId) => hasRoom && Boolean(messageId),
+  fn: ({ roomId }, messageId) => ({
+    roomId: roomId as string,
+    eventId: messageId as string,
+  }),
   target: checkEventPermissionsFx,
 })
 checkEventPermissionsFx.doneData.watch(({ canRedact, canEdit }) => console.log(canRedact, canEdit))

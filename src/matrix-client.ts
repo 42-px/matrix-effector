@@ -1,5 +1,5 @@
 import { batchEvents } from "@42px/effector-extra"
-import matrix, { MatrixClient } from "matrix-js-sdk"
+import matrix, { EmittedEvents, MatrixClient } from "matrix-js-sdk"
 import { roomMessage } from "./room-messages"
 import {
     CreateClientOptions,
@@ -24,7 +24,7 @@ export const createClient = (
     if (ms !== undefined) messageBatchInterval = ms
     clientStore = matrix.createClient(options)
     callbacksStore.forEach(([eventName, cb]) => {
-        clientStore.on(eventName, cb)
+        clientStore.on(eventName as EmittedEvents, cb)
     })
 }
 export const client = (): MatrixClient => clientStore

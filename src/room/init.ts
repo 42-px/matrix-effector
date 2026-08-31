@@ -1,8 +1,9 @@
 import matrix, {
+    AccountDataEvents,
     Direction,
     EventType,
+    IContent,
     MatrixEvent,
-    Room,
     RoomMember,
     SearchOrderBy,
     TimelineWindow
@@ -10,8 +11,6 @@ import matrix, {
 import { debounce } from "patronum/debounce"
 import {
     attach,
-    forward,
-    guard,
     sample
 } from "effector"
 import {
@@ -24,7 +23,6 @@ import {
     toRoomWithActivity
 } from "@/mappers"
 import { client } from "@/matrix-client"
-import { DIRECT_EVENT } from "@/constants"
 import { 
     CantInviteUsers,
     ClientNotInitialized,
@@ -188,48 +186,46 @@ $requiredPowerLevelForDefaultState
         (_, powerLevels) => powerLevels.stateDefault)
     .reset($currentRoomId)
 
-forward({
-    from: loadRoomFx.pending,
-    to: $loadRoomFxPending,
+sample({
+    clock: loadRoomFx.pending,
+    target: $loadRoomFxPending,
 })    
-forward({
-    from: initRoom,
-    to: initRoomFx,
+sample({
+    clock: initRoom,
+    target: initRoomFx,
 })
-forward({
-    from: toLiveTimelineFx.done,
-    to: liveTimelineLoaded,
+sample({
+    clock: toLiveTimelineFx.done,
+    target: liveTimelineLoaded,
 })
-forward({
-    from: sample({
-        source: $timelineWindow,
-        clock: initRoomFx.done,
-        // eslint-disable-next-line @typescript-eslint/no-empty-function
-        fn: () => {},
-    }),
-    to: onRoomInitialized,
+sample({
+    source: $timelineWindow,
+    clock: initRoomFx.done,
+     
+    fn: () => {},
+    target: onRoomInitialized,
 })
-forward({
-    from: loadRoomMessageFx.done,
-    to: loadRoomMessageDone,
+sample({
+    clock: loadRoomMessageFx.done,
+    target: loadRoomMessageDone,
 })
-forward({
-    from: loadInitialRoomFx.done,
-    to: onRoomLoaded,
+sample({
+    clock: loadInitialRoomFx.done,
+    target: onRoomLoaded,
 })
 
-guard({
+sample({
     clock: $currentRoomId,
     filter: Boolean,
     target: getCurrentRoomFx,
 })    
 
-guard({
+sample({
     source: $currentRoomId,
     filter: (roomId) => Boolean(roomId),
     target: getRoomMembers,
 })
-guard({
+sample({
     clock: onRoomUserUpdate,
     source: $currentRoomMembers,
     filter: (currentRoomMembers, user) => Boolean(
@@ -238,79 +234,73 @@ guard({
         ))),
     target: getRoomMembers,
 })
-guard({
+sample({
     clock: onRoomMemberUpdate,
     source: $currentRoomId,
     filter: (roomId, member) => roomId === member.roomId,
     target: getRoomMembers,
 })
-guard({
+sample({
     source: $currentRoomId,
     clock: getRoomMembersDebounced,
     filter: Boolean,
     target: getRoomMembersFx
 })
-guard({
-    source: sample(
-        [$currentRoomId, $timelineWindow],
-        loadRoom,
-        ([
-            roomId,
-            timelineWindow
-        ], {
-            initialEventId,
-            initialWindowSize,
-            loadAdditionalDataDirection = "BACKWARD"
-        }): LoadRoomFxParams => ({
-            roomId: roomId as string,
-            timelineWindow: timelineWindow as TimelineWindow,
-            initialEventId,
-            initialWindowSize,
-            loadAdditionalDataDirection
-        })
-    ),
+sample({
+    source: [$currentRoomId, $timelineWindow],
+    clock: loadRoom,
     filter: $loadFilter,
+    fn: ([
+        roomId,
+        timelineWindow
+    ], {
+        initialEventId,
+        initialWindowSize,
+        loadAdditionalDataDirection = "BACKWARD"
+    }): LoadRoomFxParams => ({
+        roomId: roomId as string,
+        timelineWindow: timelineWindow as TimelineWindow,
+        initialEventId,
+        initialWindowSize,
+        loadAdditionalDataDirection
+    }),
     target: loadInitialRoomFx
 })
-guard({
-    source: sample(
-        [$currentRoomId, $timelineWindow],
-        loadRoomMessage,
-        ([
-            roomId,
-            timelineWindow
-        ], {
-            initialEventId,
-            initialWindowSize,
-        }): LoadRoomFxParams => ({
-            roomId: roomId as string,
-            timelineWindow: timelineWindow as TimelineWindow,
-            initialEventId,
-            initialWindowSize,
-            loadAdditionalDataDirection: "BACKWARD"
-        })
-    ),
+sample({
+    source: [$currentRoomId, $timelineWindow],
+    clock: loadRoomMessage,
     filter: $loadFilter,
+    fn: ([
+        roomId,
+        timelineWindow
+    ], {
+        initialEventId,
+        initialWindowSize,
+    }): LoadRoomFxParams => ({
+        roomId: roomId as string,
+        timelineWindow: timelineWindow as TimelineWindow,
+        initialEventId,
+        initialWindowSize,
+        loadAdditionalDataDirection: "BACKWARD"
+    }),
     target: loadRoomMessageFx,
 })
-guard({
-    source: sample(
-        [$currentRoomId, $timelineWindow],
-        toLiveTimeline,
-        ([
-            roomId,
-            timelineWindow
-        ]): LoadRoomFxParams => ({
-            roomId: roomId as string,
-            timelineWindow: timelineWindow as TimelineWindow,
-            loadAdditionalDataDirection: "BACKWARD"
-        })
-    ),
+sample({
+    source: [$currentRoomId, $timelineWindow],
+    clock: toLiveTimeline,
     filter: $loadFilter,
+    fn: ([
+        roomId,
+        timelineWindow
+    ]): LoadRoomFxParams => ({
+        roomId: roomId as string,
+        timelineWindow: timelineWindow as TimelineWindow,
+        loadAdditionalDataDirection: "BACKWARD"
+    }),
     target: toLiveTimelineFx,
 })
 
-guard({
+sample({
     clock: $currentRoomId,
     filter: Boolean,
     target: [updatePowerLevelFx, updateRequiredPowerLevelForRoomFx]
@@ -318,7 +308,8 @@ guard({
 
 updatePowerLevelFx.use((roomId) => {
     const cl = client()
-    const room = cl.getRoom(roomId) as Room
+    const room = cl.getRoom(roomId)
+    if (!room) throw new RoomNotFound()
     const userId = cl.getUserId()
     if (!userId) throw new UserNotFound()
     const user = room.getMember(userId)
@@ -328,10 +319,11 @@ updatePowerLevelFx.use((roomId) => {
 
 updateRequiredPowerLevelForRoomFx.use((roomId) => {
     const cl = client()
-    const room = cl.getRoom(roomId) as Room
-    const powerLevelsContent  = room.currentState
-        .getStateEvents("m.room.power_levels", "")
-        .getContent()
+    const room = cl.getRoom(roomId)
+    if (!room) throw new RoomNotFound()
+    const powerLevelsContent: IContent = room.currentState
+        .getStateEvents(EventType.RoomPowerLevels, "")
+        ?.getContent() ?? {}
 
     return {
         kick: powerLevelsContent.kick ?? DEFAULT_KICK_POWERLEVEL,
@@ -414,7 +406,7 @@ searchRoomMessagesFx
     .use(async ({ term, roomId, orderBy = SearchOrderBy.Rank }) => {
         const room = client().getRoom(roomId)
         if (!room) throw new RoomNotFound()
-        const membersCache: { [id: string]: RoomMember } = {}
+        const membersCache: { [id: string]: RoomMember | null } = {}
         const searchResponse = await client().search({
             body: {
                 search_categories: {
@@ -429,19 +421,20 @@ searchRoomMessagesFx
                 },
             },
         })
-        return searchResponse
+        const results = searchResponse
             .search_categories
-            .room_events.results.map(({ result }) => {
-            // TODO: fix me
-                const event = new MatrixEvent(result)
-                const senderId = event.getSender()
+            .room_events.results ?? []
+        return results.map(({ result }) => {
+            const event = new MatrixEvent(result)
+            const senderId = event.getSender()
+            if (senderId) {
                 if (membersCache[senderId] === undefined) {
-                    membersCache[senderId] = room
-                        .getMember(senderId) as RoomMember
+                    membersCache[senderId] = room.getMember(senderId)
                 }
                 event.sender = membersCache[senderId]
-                return toMessage(event)
-            })
+            }
+            return toMessage(event)
+        })
     })
 
 getAllUsersFx.use(() => client().getUsers().map(toMappedUser))
@@ -573,8 +566,9 @@ leaveRoomFx.use( async (roomId) => {
 
 findDirectRoomByUserIdFx.use((userId) => {
     const cl = client()
-    const directRooms = cl.getAccountData(DIRECT_EVENT)?.getContent()
-    const roomId = directRooms[userId] && directRooms[userId][0]
+    const directRooms = cl.getAccountData(EventType.Direct)
+        ?.getContent<AccountDataEvents[EventType.Direct]>()
+    const roomId = directRooms?.[userId]?.[0]
     if(!roomId) throw new RoomNotFound()
     const room = cl.getRoom(roomId)
     if(!room) throw new RoomNotFound()
@@ -598,6 +592,7 @@ getPermissionsByRoomIdFx.use(async (roomId) => {
     const room = cl.getRoom(roomId)
     if (!room) throw new RoomNotFound(`Room ${roomId} not found`)
     const userId = cl.getUserId()
+    if (!userId) throw new UserNotFound()
     const user = room.getMember(userId)
     if (!user) throw new UserNotFound(`User ${userId} not found`)
     const { powerLevel } = user 
@@ -608,9 +603,9 @@ getPermissionsByRoomIdFx.use(async (roomId) => {
         events_default,
         state_default,
         redact
-    } = room.currentState
-        .getStateEvents("m.room.power_levels", "")
-        .getContent()
+    }: IContent = room.currentState
+        .getStateEvents(EventType.RoomPowerLevels, "")
+        ?.getContent() ?? {}
 
     return {
         canKick: powerLevel >= kick,
