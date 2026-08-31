@@ -1,5 +1,5 @@
 import { TimelineWindow } from "matrix-js-sdk"
-import { attach, guard, sample} from "effector"
+import { attach, sample } from "effector"
 import {
     $currentRoomId,
     $timelineWindow,
@@ -42,22 +42,20 @@ export const updateMessagesFx = messagesDomain
     .effect<UpdateMessagesFxParams, MessageResponse, Error>()
 
 // Race ellimination
-export const setMessages = guard({
-    source: sample(
-        $currentRoomId,
-        [loadRoomFx.done, paginateRoomFx.done, updateMessagesFx.done],
-        (
-            currentRoomId,
-            { 
-                params: { roomId },
-                result,
-            }) => ({
-            currentRoomId,
-            roomId,
-            ...result,
-        })
-    ),
-    filter: ({ currentRoomId, roomId }) => currentRoomId === roomId
+export const setMessages = sample({
+    clock: [loadRoomFx.done, paginateRoomFx.done, updateMessagesFx.done],
+    source: $currentRoomId,
+    filter: (currentRoomId, { params: { roomId } }) => currentRoomId === roomId,
+    fn: (
+        currentRoomId,
+        {
+            params: { roomId },
+            result,
+        }) => ({
+        currentRoomId,
+        roomId,
+        ...result,
+    })
 })
 
 export const updateCurrentRoomUnreadMessageCountFx = messagesDomain

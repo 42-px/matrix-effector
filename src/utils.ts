@@ -1,9 +1,7 @@
 import { EventType, TimelineWindow } from "matrix-js-sdk"
 import { client } from "./matrix-client"
-import { MappedRoomMember } from "./room/types"
-import { RoomNotFound } from "./errors"
+import { EventNotFound, RoomNotFound, UserNotLoggedIn } from "./errors"
 import { 
-    DIRECT_EVENT, 
     ROOM_MESSAGE_EVENT, 
     ROOM_REDACTION_EVENT 
 } from "./constants"
@@ -33,6 +31,7 @@ export function getMessages(timelineWindow: TimelineWindow): Message[] {
     const myMessages = []
     const otherMessages = []
     const myUserId = cl.getUserId()
+    if (!myUserId) throw new UserNotLoggedIn()
     let findFirstSeenOtherMessage = false
     let findFirstSeenMyMessage = false
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -136,26 +135,23 @@ export const getUploadCredentials = () => {
 export const setDirectRoom = async (
     roomId: string,
     companion?: string
-): Promise<{}> => {
+): Promise<object> => {
     const cl = client()
     const room = client().getRoom(roomId)
     if (!room) throw new RoomNotFound(`Room ${roomId} not found`)
-    const { creator } = room.currentState
-        .getStateEvents(
-            EventType.RoomCreate,
-            ""
-        ).getContent()
-    const prevData = cl.getAccountData(DIRECT_EVENT).getContent()
-    const prevRoomsId = prevData[creator] ?? []
+    const creator = room.getCreator()
+    const prevData = cl.getAccountData(EventType.Direct)?.getContent() ?? {}
 
     if(companion) {
-        return await cl.setAccountData(DIRECT_EVENT, {
+        return await cl.setAccountData(EventType.Direct, {
             ...prevData,
             [companion]: [roomId]
         })
         
     }
-    return await cl.setAccountData(DIRECT_EVENT, {
+    if (!creator) throw new EventNotFound(`Room ${roomId} has no creator`)
+    const prevRoomsId: string[] = prevData[creator] ?? []
+    return await cl.setAccountData(EventType.Direct, {
         ...prevData,
         [creator]: [...prevRoomsId, roomId]
     })

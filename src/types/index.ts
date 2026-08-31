@@ -1,10 +1,10 @@
 import {
     EventType,
+    IClientWellKnown,
     ICreateClientOpts,
     MatrixEvent,
     Room,
     RoomMember,
-    RoomSummary,
     SearchOrderBy,
     User,
 } from "matrix-js-sdk"
@@ -71,7 +71,7 @@ export enum MatrixMembershipType {
 export type MappedRoom = {
     roomId: string
     name: string
-    summary: RoomSummary
+    summary: Room["summary"]
     myMembership: MatrixMembershipType | null
 }
 
@@ -141,7 +141,7 @@ export type MatrixLoginPayload = {
     user_id: string
     device_id: string
     access_token: string
-    well_known?: string
+    well_known?: IClientWellKnown
 }
 
 type EventPowerLevels = {

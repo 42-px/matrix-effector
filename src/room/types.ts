@@ -22,12 +22,12 @@ export type MappedRoomMember = Pick<RoomMember,
   "membership" |
   "name" |
   "powerLevel" |
-  "powerLevelNorm" |
   "rawDisplayName" |
   "roomId" |
   "typing" |
   "userId"
 > & {
+  powerLevelNorm: number
   user: MappedUser
   role?: UserRole
 }
@@ -73,7 +73,7 @@ export enum Preset {
 }
 
 export interface InitialState {
-    content: Object
+    content: object
     stateKey: string
     type: string
 }

@@ -1,4 +1,5 @@
 import {
+    AccountDataEvents,
     MatrixEvent,
     RoomMember,
     User,
@@ -6,12 +7,16 @@ import {
     EventType
 } from "matrix-js-sdk"
 import {
-    DIRECT_EVENT,
     ROOM_MESSAGE_EVENT,
     ROOM_REDACTION_EVENT
 } from "./constants"
 import { client } from "@/matrix-client"
-import { RoomNotFound } from "./errors"
+import {
+    EventNotFound,
+    RoomNotFound,
+    UserNotFound,
+    UserNotLoggedIn
+} from "./errors"
 import { StateEventsContent } from "./app/types"
 import { MappedRoomMember } from "./room"
 import {
@@ -21,6 +26,7 @@ import {
     RoomInfo,
     MessageContent,
     MappedUser,
+    Presence,
     RoomWithActivity,
     MatrixMembershipType,
     RoomPowerLevelsContent,
@@ -44,29 +50,37 @@ const getMappedContent = (event: MatrixEvent) => (
     event.getContent<MessageContent>()
 )
 
+const getEventId = (event: MatrixEvent): string => (
+    event.getId() ?? `${event.getSender()}-${event.getTs()}`
+)
+
 export const getIsDirectRoomsIds = (): string[] => {
-    const cl = client()
-    const directRooms = cl.getAccountData(DIRECT_EVENT).getContent()
-    return directRooms && Object.values(directRooms).flatMap((room) => room)
+    const directRooms = client()
+        .getAccountData(EventType.Direct)
+        ?.getContent<AccountDataEvents[EventType.Direct]>()
+    if (!directRooms) return []
+    return Object.values(directRooms).flat()
 }
 
 export const checkIsDirect = (roomId: string): boolean => (
     getIsDirectRoomsIds().includes(roomId))
 
 export function toMessageEvent(event: MatrixEvent): MessageEvent {
+    const sender = event.sender
+    if (!sender) throw new UserNotFound()
     const payload: MessageEvent = {
-        eventId: event.getId(),
+        eventId: getEventId(event),
         // если есть клиентская агрегация, то этот метод отдает последний контент
         content: getMappedContent(event),
         originServerTs: event.getDate(),
         roomId: event.getRoomId() as string,
-        sender: event.sender,
+        sender,
         type: event.getType(),
         redaction: event.isRedaction(),
         redacted: event.isRedacted(),
         editing: Boolean(event.isRelation()),
     }
-    if (event.hasAssocation()) {
+    if (event.hasAssociation()) {
         payload.relatedEventId = event.getAssociatedId()
     }
     return payload
@@ -77,14 +91,16 @@ export function toMessage(
     originalEventId?: MatrixEvent["event"]["event_id"]
 ): Message {
     const relation = event.getRelation()
+    const sender = event.sender
+    if (!sender) throw new UserNotFound()
     return {
         originalEventId: originalEventId !== undefined ?
             originalEventId :
-            event.getId(),
+            getEventId(event),
         content: getMappedContent(event),
-        sender: event.sender,
+        sender,
         originServerTs: event.getDate(),
-        edited: (relation as any)?.["rel_type"] === "m.replace",
+        edited: relation?.rel_type === "m.replace",
         redacted: event.isRedacted() || event.isRedaction(),
     }
 }
@@ -123,7 +139,7 @@ export const toMappedUser = (user: User): MappedUser => (
         displayName: user.displayName,
         lastActiveAgo: user.lastActiveAgo,
         lastPresenceTs: user.lastPresenceTs,
-        presence: user.presence as any,
+        presence: user.presence as Presence,
     }
 )
 
@@ -141,7 +157,7 @@ export function toMappedRoomMember(
         membership: roomMember.membership,
         name: roomMember.name,
         powerLevel: roomMember.powerLevel,
-        powerLevelNorm: roomMember.powerLevelNorm,
+        powerLevelNorm: roomMember.powerLevel,
         rawDisplayName: roomMember.rawDisplayName,
         roomId: roomMember.roomId,
         typing: roomMember.typing,
@@ -159,8 +175,14 @@ export function toRoomWithActivity(
     const matrixRoom = cl.getRoom(room.roomId)
     if (!matrixRoom) throw new RoomNotFound()
     const events = matrixRoom.getLiveTimeline().getEvents()
-    const powerLevelsContent = matrixRoom.currentState
+    const myUserId = cl.getUserId()
+    if (!myUserId) throw new UserNotLoggedIn()
+    const powerLevelsEvent = matrixRoom.currentState
         .getStateEvents(EventType.RoomPowerLevels, "")
+    if (!powerLevelsEvent) {
+        throw new EventNotFound(`Room ${room.roomId} has no power levels`)
+    }
+    const powerLevelsContent = powerLevelsEvent
         .getContent<RoomPowerLevelsContent>()
 
     const isDirect = Boolean(matrixRoom.currentState
@@ -172,9 +194,9 @@ export function toRoomWithActivity(
     let unreadCount = 0
     for (let i = events.length - 1; i >= 0; i--) {
         if (i === events.length - maxHistory) break
-        const event = events[i]
-        const isReadUpTo = matrixRoom
-            .hasUserReadEvent(cl.getUserId() as string, event.getId())
+        const eventId = events[i].getId()
+        const isReadUpTo = eventId !== undefined &&
+            matrixRoom.hasUserReadEvent(myUserId, eventId)
         if (isReadUpTo) {
             break
         }
@@ -186,7 +208,6 @@ export function toRoomWithActivity(
 
     const lastEvent = mergedMessageEvents[mergedMessageEvents.length - 1]
     let lastMessage = lastEvent ? toMessage(lastEvent) : undefined
-    const myUserId = cl.getUserId()
 
     if (lastMessage) {
         if (lastMessage.sender.userId !== myUserId) {
@@ -217,7 +238,7 @@ export function toRoomWithActivity(
         isOnline: DMUser
             ? Boolean(DMUser.user?.currentlyActive)
             : undefined,
-        lastActivityTS: (matrixRoom as any).getLastActiveTimestamp(),
+        lastActivityTS: matrixRoom.getLastActiveTimestamp(),
         powerlevels: powerLevelsContent,
         myPowerLevel,
         canBan: myPowerLevel >= powerLevelsContent.ban,
