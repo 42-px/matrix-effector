@@ -1,6 +1,8 @@
-# Data Access Layer for matrix-js-sdk
+# Matrix Effector
 
-This implementation of DAL uses the effector state manager.
+Effector data-access package over `matrix-js-sdk`. Provides Matrix client
+lifecycle, room state, timeline pagination, messages, profiles, push rules,
+mapped DTOs, and media helpers.
 
 ## Installation
 
@@ -8,257 +10,184 @@ This implementation of DAL uses the effector state manager.
 npm install @42px/matrix-effector
 ```
 
-## Usage
+## Quick start
 
-```js
-import { IndexedDBStore } from 'matrix-js-sdk'
+Package root import wires every Effector feature. Configure graph before
+triggering events:
+
+```ts
+import { MemoryStore } from "matrix-js-sdk"
+import { sample } from "effector"
 import {
-  initStoreFx,
-  loginByPasswordFx,
-  prependClientParams,
-  onInitialSync,
-  newMessagesLoaded,
-  initTimelineWindowFx,
-  $currentRoomId, // Use these stores in your view
-  $messages,
-  initRoom,
-  onRoomInitialized,
-  loadRoom,
-  paginateForward,
-  paginateBackward,
-  searchRoomMessagesFx,
-  loadTimelineWindowFx,
-  onCachedState,
-  getRoomsWithActivitiesFx,
-  createOnSyncThrottled,
-  checkEventPermissionsFx,
-  getUrlPreviewFx
-} from '@42px/matrix-effector'
-import { sample } from 'effector'
+    $messages,
+    $currentRoom,
+    createClientFx,
+    initRoom,
+    loadRoom,
+    onRoomInitialized,
+} from "@42px/matrix-effector"
+
+sample({
+    clock: onRoomInitialized,
+    fn: () => ({ initialWindowSize: 20 }),
+    target: loadRoom,
+})
+
+$messages.watch((messages) => {
+    console.log(messages)
+})
+
+$currentRoom.watch((room) => {
+    console.log(room)
+})
+
+await createClientFx({
+    createClientParams: {
+        options: {
+            baseUrl: "https://matrix.example.org",
+            accessToken: "MATRIX_ACCESS_TOKEN",
+            userId: "@alice:example.org",
+            deviceId: "DEVICE_ID",
+            store: new MemoryStore(),
+            timelineSupport: true,
+        },
+    },
+    startClientParams: {
+        initialSyncLimit: 20,
+    },
+})
+
+initRoom({ roomId: "!room:example.org" })
+```
+
+`createClientFx` creates the SDK client, starts its store, registers listeners,
+and starts sync. `initRoom` creates a `TimelineWindow`; `onRoomInitialized`
+then clocks the initial `loadRoom`. Call `destroyClientFx` during application
+logout or teardown.
+
+## Sync and room list
+
+SDK sync states enter Effector through three events:
+
+- `onCachedState` — cached rooms became available.
+- `onInitialSync` — first live sync completed.
+- `onSync` — later live sync update.
+
+Each carries `MappedRoom[]`. Convert it to activity-enriched rooms with
+`getRoomsWithActivitiesFx`:
+
+```ts
+import { sample } from "effector"
 import {
-  initApp,
-  onLoadMoreBack,
-  onLoadMoreFront,
-  onSearch,
-  onSearchInput,
-  onSearchResultSelect,
-  roomSelected,
-} from './events'
-import {
-  $rooms,
-  $searchInput,
-  $searchResults,
-  $currentUser,
-} from './state'
+    createOnSyncThrottled,
+    getRoomsWithActivitiesFx,
+    onCachedState,
+    onInitialSync,
+} from "@42px/matrix-effector"
 
-const chatWindowSize = 20
-
-$rooms.on(getRoomsWithActivitiesFx.doneData, (_, value) => value)
-$searchInput.on(onSearchInput, (_, value) => value)
-$searchResults.on(searchRoomMessagesFx.doneData, (_, messages) => messages)
-$currentUser.on(getLoggedUserFx.doneData, (_, user) => user)
-
-const store: IndexedDBStore = new IndexedDBStore({
-  indexedDB: window.indexedDB,
-  dbName: 'zuggat-cache',
-})
-prependClientParams({
-  baseUrl: process.env.MATRIX_BASE_URL,
-  store,
-  timelineSupport: true,
-  unstableClientRelationAggregation: true,
-})
-
-sample({
-  clock: initApp,
-  target: initStoreFx,
-})
-sample({
-  clock: initStoreFx.done,
-  fn: () => ({
-    user: 'username',
-    password: 'password',
-  }),
-  target: loginByPasswordFx,
-})
-sample({
-  clock: loginByPasswordFx.done,
-  target: getLoggedUserFx,
-})
-// new messages event (live timeline)
-newMessagesLoaded.watch((messages) => console.log(messages))
-
-// on back pagination complete
-onPaginateBackwardDone.watch(() => console.log('paginated back in history'))
-
-// explicit triger to load live timeline (for example: to get to the end of history)
-toLiveTimeline()
-
-liveTimelineLoaded.watch(() => console.log('room live timeline loaded'))
-
-// events to go to message in current room
-loadRoomMessage({ initialEventId: 'messageId' })
-
-loadRoomMessageDone.watch(() => console.log('loaded timeline around message'))
-
-// To select current room trigger initRoom - it will also create a TimelineWindow instance for it
-sample({
-  clock: roomSelected,
-  fn: (roomId) => ({ roomId }),
-  target: initRoom,
-})
-sample({
-  clock: onRoomInitialized,
-  target: loadRoom,
-})
-sample({
-  source: [$searchInput, $currentRoomId],
-  clock: onSearch,
-  filter: ([term, roomId]) => Boolean(roomId) && Boolean(term),
-  fn: ([term, roomId]) => ({ term, roomId, orderBy: 'recent' }),
-  target: searchRoomMessagesFx,
-})
-sample({
-  clock: onSearchResultSelect,
-  filter: $currentRoomId.map((roomId) => Boolean(roomId)),
-  fn: (eventId) => ({
-    initialEventId: eventId,
-    initialWindowSize: chatWindowSize,
-  }),
-  target: loadRoom,
-})
-sample({
-  clock: onLoadMoreBack,
-  filter: $currentRoomId.map((roomId) => Boolean(roomId)),
-  fn: () => ({ size: 10 }),
-  target: paginateBackward,
-})
-sample({
-  clock: onLoadMoreFront,
-  filter: $currentRoomId.map((roomId) => Boolean(roomId)),
-  fn: () => ({ size: 10 }),
-  target: paginateForward,
-})
 const onSyncThrottled = createOnSyncThrottled(500)
+
 sample({
-  clock: [onCachedState, onInitialSync, onSyncThrottled],
-  target: getRoomsWithActivitiesFx,
+    clock: [onCachedState, onInitialSync, onSyncThrottled],
+    target: getRoomsWithActivitiesFx,
 })
-sample({
-  source: { roomId: $currentRoomId, hasRoom: $hasRoom },
-  clock: $selectedMessage.updates,
-  filter: ({ hasRoom }, messageId) => hasRoom && Boolean(messageId),
-  fn: ({ roomId }, messageId) => ({
-    roomId: roomId as string,
-    eventId: messageId as string,
-  }),
-  target: checkEventPermissionsFx,
+```
+
+## Main API
+
+### Client and account
+
+- `createClientFx` — create, initialize, and start client from an existing
+  Matrix session.
+- `destroyClientFx` — logout, clear store, stop sync, remove listeners.
+- `loginByPasswordFx`, `loginByTokenFx` — login flows.
+- `initStoreFx`, `startClientFx`, `stopClientFx`, `logoutFx` — lower-level
+  lifecycle effects.
+- `getLoggedUserFx`, `getProfileInfoFx` — mapped user reads.
+- `client()`, `createClient()`, `destroyClient()` — imperative SDK boundary.
+
+### Current room
+
+- `initRoom`, `clearCurrentRoomState` — select or clear current room.
+- `$currentRoomId`, `$currentRoom`, `$timelineWindow`, `$isLive` — current
+  room state.
+- `$currentRoomMembers`, `$currentJoinedRoomMembers`,
+  `$currentRoomInvitedMembers`, `$typingMembers` — member state.
+- `loadRoom`, `loadRoomMessage`, `toLiveTimeline` — timeline positioning.
+- `createRoomFx`, `createDirectRoomFx`, `joinRoomFx`, `leaveRoomFx` — room
+  lifecycle.
+- `inviteUserFx`, `inviteUsersFx`, `kickUserRoomFx`, `renameRoomFx` — room
+  administration.
+- `getRoomsWithActivitiesFx`, `searchRoomMessagesFx`, `getRoomInfoFx` — room
+  reads.
+- `$canInvite`, `$canKick`, `$canBan`, `$canRedact`,
+  `$canSendDefaultEvent`, `$canSetDefaultState` — current-room permissions.
+
+### Messages
+
+- `$messages` — full mapped snapshot of current timeline window.
+- `paginateBackward`, `paginateForward` — request more events.
+- `$canPaginateBackward`, `$canPaginateForward` and matching pending stores —
+  pagination state.
+- `newMessagesLoaded` — live incoming batch.
+- `sendMessageFx`, `editMessageFx`, `deleteMessageFx` — message mutations.
+- `readAllMessagesFx` — move room read markers.
+- `checkEventPermissionsFx` — derive `canRedact` and `canEdit`.
+- `uploadContentFx`, `onUploadProgress` — Matrix media upload.
+- `getUrlPreviewFx` — URL preview with timeout fallback.
+
+### Profile and notifications
+
+- `updateDisplayNameFx`, `updateAvatarUrlFx` — own Matrix profile.
+- `getNotificationRulesFx` — read push rules.
+- `setNotificationRuleActionFx`, `setNotificationRuleEnabledFx`,
+  `deleteNotificationRuleFx` — mutate push rules.
+
+### Utilities
+
+- `mxcUrlToHttp` — convert MXC URI through current client.
+- `getSenderAvatarUrl`, `getRoomMemberAvatarUrl` — avatar URLs.
+- `getUploadCredentials` — authenticated Matrix media upload endpoint.
+
+```ts
+import {
+    getRoomMemberAvatarUrl,
+    getSenderAvatarUrl,
+} from "@42px/matrix-effector"
+
+const roomMemberAvatar = getRoomMemberAvatarUrl({
+    roomId: "!room:example.org",
+    userId: "@alice:example.org",
+    width: 40,
+    height: 40,
+    resizeMethod: "crop",
 })
-checkEventPermissionsFx.doneData.watch(({ canRedact, canEdit }) => console.log(canRedact, canEdit))
-```
 
-
-
-## Utils
-
-### get RoomMember Avatar url / Room Avatar Url
-```ts
-import { getRoomMemberAvatarUrl, getSenderAvatarUrl, Message } from '@42px/matrix-effector'
-
-...
-
- const dialogAvatar = getRoomMemberAvatarUrl({
-  roomId: item.roomId,
-  userId: item.directUserId,
-  width: 40,
-  height: 40,
-  resizeMethod: 'crop',
+const senderAvatar = getSenderAvatarUrl({
+    sender: message.sender,
+    width: 40,
+    height: 40,
+    resizeMethod: "crop",
 })
-
-const avatarUrl = getSenderAvatarUrl({
-  sender: message.sender,
-  width: 40,
-  height: 40,
-  resizeMethod: 'crop',
-})
-
 ```
 
-# API Reference
+## Runtime contracts
 
-## Store
+- Importing package root has side effects: it installs feature handlers,
+  reducers, SDK listeners, and `sample` wiring once.
+- Create client before calling Matrix-backed effects.
+- Room and message stores represent one globally selected room.
+- Matrix SDK lookups are nullable. Effects reject when required room, user,
+  event, or timeline state is absent.
+- Direct rooms use `m.direct` account data instead of member-count heuristics.
 
-### $messages
+## Development
 
-```ts
-const $messages = store<Message>()
+```sh
+npm ci
+npm run check-types
+npm run lint
+npm run build
 ```
 
-> Store provides access to messages in opened room
-
-### $currentRoomId 
-
-```ts
-const $currentRoomId = store<RoomWithActivity["roomId"] | null>(null)
-```
-> Store provides access to roomId in opened room
-
-### $currentRoom
-
-```ts
-const $currentRoom = store<RoomWithActivity | null>(null)
-```
-> Store provides access to opened room
-
-### $currentRoomMembers
-
-```ts
-const $currentRoomMembers = store<MappedRoomMember[] | null>(null)
-```
-
-> Store contains members of the selected room
-
-## Events 
-
-### **onRoomMemberUpdate**
-
-```ts
-const onRoomMemberUpdate = event<RoomMember>()
-```
-
-> The event occurs when a new member is invited, the member enters the room, starts typing, changes his name, the member's power level changes.
-
-### **onRoomLoaded**
-
-```ts
-const onRoomLoaded = event<void>()
-```
-
-> Event emmits when room initialized and messages loaded in $messages.
-
-### **roomCreated**
-
-```ts
-const roomCreated = event<Room>()
-```
-
-> Event emmits when you are invited to a new room.
-
-
-```ts
-const directRoomCreated = event<Room>()
-```
-
-> Event emmits when you are invited to a new direct room.
-
-> New rooms come in the matrix "Room" event.
-
-## Effects 
-
-### **createDirectRoomFx**
-
-```ts
-const createDirectRoomFx = effect<CreateDirectRoomParams, { roomId: string }, Error>()
-```
-
-> Creates a direct room with private visibility and set yur m.direct account data
+`npm run lint` applies fixes.

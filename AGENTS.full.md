@@ -42,7 +42,7 @@ Short tier: [AGENTS.md](AGENTS.md).
 
 ## Matrix SDK boundary
 
-- Matrix peer is exact-pinned to `matrix-js-sdk 42.2.0`, matching `matrix_demo`. Use SDK enums such as `EventType.Direct`, `MsgType`, and `RelationType`; do not reintroduce untyped event-key strings where SDK has a key.
+- Matrix peer supports `matrix-js-sdk >=42.2.0 <43`, matching the tested `42.2.0` installed by this package and `matrix_demo`. Use SDK enums such as `EventType.Direct`, `MsgType`, and `RelationType`; do not reintroduce untyped event-key strings where SDK has a key.
 - SDK 42 returns nullable user, room, member, summary, event id, and state-event values. Narrow them before use or throw an existing domain error when public DTO invariant requires a value.
 - `RoomMember.powerLevelNorm` no longer exists. Exported `MappedRoomMember.powerLevelNorm` is retained for package compatibility and populated from `powerLevel`.
 - Message event ids use deterministic fallback `${sender}-${timestamp}` when SDK event id is absent, matching consumer adapter behavior.

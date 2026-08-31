@@ -27,7 +27,7 @@ Detailed package map and contracts: [AGENTS.full.md](AGENTS.full.md) — read it
 - Matrix SDK objects stay at client, mapper, and feature-effect boundaries. Exported DTOs live in `src/types/` or feature `types.ts`.
 - Use object-form `sample`. Do not add deprecated Effector `forward`, `guard`, or positional `sample`.
 - Reuse existing errors for missing client, room, event, timeline, or user invariants.
-- Peer and development dependencies are exact-pinned. Keep them aligned with `matrix_demo`; any upgrade updates `package.json`, lockfile, and this contract together.
+- Development dependencies are exact-pinned for reproducible builds. Peer dependencies use tested major ranges so consumers can share compatible app versions; upgrades update `package.json`, lockfile, README, and this contract together.
 - No source comments unless surrounding code requires consistency; put non-obvious constraints in AGENTS docs.
 
 ## Doc rules
